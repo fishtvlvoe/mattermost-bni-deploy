@@ -1,0 +1,92 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: mattermost-postgres
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./volumes/postgres/data:/var/lib/postgresql/data
+      - ./volumes/postgres/run:/var/run/postgresql
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    networks:
+      - mattermost-network
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}", "-d", "${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mattermost:
+    image: mattermost/mattermost-team-edition:${MATTERMOST_IMAGE_TAG}
+    container_name: mattermost-app
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
+    read_only: false
+    ports:
+      - "${MATTERMOST_HTTP_PORT}:8065"
+    volumes:
+      - ./volumes/mattermost/config:/mattermost/config:rw
+      - ./volumes/mattermost/data:/mattermost/data:rw
+      - ./volumes/mattermost/logs:/mattermost/logs:rw
+      - ./volumes/mattermost/plugins:/mattermost/plugins:rw
+      - ./volumes/mattermost/client-plugins:/mattermost/client/plugins:rw
+      - ./volumes/mattermost/bleve-indexes:/mattermost/bleve-indexes:rw
+    environment:
+      # Database
+      MM_SQLSETTINGS_DRIVERNAME: postgres
+      MM_SQLSETTINGS_DATASOURCE: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable&connect_timeout=10
+
+      # Localization - 預設繁體中文
+      MM_LOCALIZATIONSETTINGS_DEFAULTSERVERLOCALE: ${MM_LOCALIZATIONSETTINGS_DEFAULTSERVERLOCALE}
+      MM_LOCALIZATIONSETTINGS_DEFAULTCLIENTLOCALE: ${MM_LOCALIZATIONSETTINGS_DEFAULTCLIENTLOCALE}
+      MM_LOCALIZATIONSETTINGS_AVAILABLELOCALES: ${MM_LOCALIZATIONSETTINGS_AVAILABLELOCALES}
+
+      # Site URL
+      MM_SERVICESETTINGS_SITEURL: ${MM_SERVICESETTINGS_SITEURL}
+
+      # Support Email
+      MM_SUPPORTSETTINGS_SUPPORTEMAIL: ${MM_SUPPORTSETTINGS_SUPPORTEMAIL}
+
+      # File Storage
+      MM_FILESETTINGS_MAXFILESIZE: ${MM_FILESETTINGS_MAXFILESIZE}
+
+      # Push Notifications (off by default for self-hosted)
+      MM_EMAILSETTINGS_SENDPUSHNOTIFICATIONS: "false"
+
+      # Enable Open Server (set to false to require admin invites)
+      MM_TEAMSETTINGS_ENABLEOPENSERVER: ${MM_TEAMSETTINGS_ENABLEOPENSERVER}
+
+      # Logging
+      MM_LOGSETTINGS_ENABLECONSOLE: "true"
+      MM_LOGSETTINGS_CONSOLELEVEL: INFO
+      MM_LOGSETTINGS_ENABLEFILE: "true"
+      MM_LOGSETTINGS_FILELEVEL: INFO
+      MM_LOGSETTINGS_FILELOCATION: /mattermost/logs
+
+    networks:
+      - mattermost-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8065/api/v4/system/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+networks:
+  mattermost-network:
+    driver: bridge
